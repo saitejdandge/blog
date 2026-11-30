@@ -87,10 +87,15 @@ There is an assumption hiding in the code: what makes the two updates a single o
 
 JDBC starts in **autocommit** mode. Each statement is its own transaction and is saved as soon as it runs. That means the two updates are not a pair from the database's point of view. They are two separate promises.
 
-```
- UPDATE accounts SET amount = 400 WHERE id = 1   saved
- ------ the service crashes, or the connection drops, or Postgres restarts ------
- UPDATE accounts SET amount = 100 WHERE id = 2   never runs
+```mermaid
+sequenceDiagram
+    participant S as wallet-service
+    participant DB as Postgres
+    S->>DB: UPDATE Asha = 400
+    Note over DB: saved at once (autocommit)
+    Note over S: crash, dropped connection or restart
+    S--xDB: UPDATE Ravi = 100 (never runs)
+    Note over DB: Asha 400, Ravi 0. 100 is gone
 ```
 
 | | Before | After the crash |

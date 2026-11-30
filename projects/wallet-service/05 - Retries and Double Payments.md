@@ -8,10 +8,14 @@ That queue creates the next story. A client waits for a response, the request wa
 
 A transfer crosses several hops. It can fail at any of them:
 
-```
- Phone ──1──▶ Load balancer ──2──▶ wallet-service ──3──▶ Postgres
-   ▲                                     │                  │
-   └─────────────6───────────────────────┴──────5───────────4 COMMIT
+```mermaid
+flowchart LR
+    Phone -->|1 request| LB[Load balancer]
+    LB -->|2 request| Svc[wallet-service]
+    Svc -->|3 SQL| PG[(Postgres)]
+    PG -->|4 COMMIT done| Svc
+    Svc -->|5 answer| LB
+    LB -->|6 answer| Phone
 ```
 
 | Fails at | Money moved? |
@@ -39,14 +43,20 @@ The service therefore has to make retries safe. Telling everyone not to retry is
 
 ## The moment we pay twice
 
-```
- Phone                         wallet-service                 Postgres
-
- POST transfer 100 ──────────▶ lock, check, update ─────────▶ COMMIT  (Asha -100, Ravi +100)
-                    ◀── X ──── 202 lost on the way back
- timeout...
- POST transfer 100 ──────────▶ lock, check, update ─────────▶ COMMIT  (Asha -100, Ravi +100)
-                    ◀───────── 202
+```mermaid
+sequenceDiagram
+    participant P as Phone
+    participant S as wallet-service
+    participant DB as Postgres
+    P->>S: POST transfer 100
+    S->>DB: lock, check, update, COMMIT
+    Note over DB: Asha -100, Ravi +100
+    S--xP: 202 lost on the way back
+    Note over P: timeout, no answer
+    P->>S: POST transfer 100 (retry)
+    S->>DB: lock, check, update, COMMIT
+    Note over DB: Asha -100, Ravi +100 again
+    S-->>P: 202
 ```
 
 Asha wanted to send 100 once. She sent 200.

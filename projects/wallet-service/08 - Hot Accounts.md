@@ -10,12 +10,14 @@ User accounts are spread out. Asha and Ravi rarely transfer at the same moment a
 
 The platform account is different. It is one side of **every** top-up.
 
-```
- top up Asha   ──┐
- top up Ravi   ──┤
- top up Meera  ──┼──▶  lock platform row  ──▶  one at a time
- top up Karan  ──┤
- top up ...    ──┘
+```mermaid
+flowchart LR
+    A[top up Asha] --> L[lock the platform row]
+    B[top up Ravi] --> L
+    C[top up Meera] --> L
+    D[top up Karan] --> L
+    E[top up ...] --> L
+    L --> O[one at a time]
 ```
 
 An account that a large share of transactions touches is a **hot account**. The platform account is the classic example. A fees account, a popular merchant, or a payout account can become hot in exactly the same way.
@@ -30,17 +32,14 @@ With the ledger, a transfer does more work while holding the lock—reading posi
 
 A transaction that waits for a lock is not free. It sits on a database connection the whole time.
 
-```
- wallet-service, pool of 10 connections
-
- conn 1   top up    holds the platform lock, working
- conn 2   top up    waiting for the platform lock
- conn 3   top up    waiting
- ...
- conn 10  top up    waiting
-                                         ┌───────────────────────────────┐
- Meera -> Karan transfer  ──────────────▶│ waiting for a free connection │  (has nothing to do
-                                         └───────────────────────────────┘   with the platform)
+```mermaid
+flowchart LR
+    subgraph pool [wallet-service, pool of 10 connections]
+        c1[conn 1: top up, holds the platform lock]
+        c2[conn 2: top up, waiting for the lock]
+        c3[conn 3 to 10: top ups, waiting]
+    end
+    T[Meera to Karan transfer<br/>nothing to do with the platform] -->|waits for a free connection| pool
 ```
 
 In the load test, “most sessions waiting for a lock” was **9 with a pool of 10**. The whole pool was stuck behind one row.
@@ -72,11 +71,14 @@ It shortens the time the hot row is held. It does not remove the single queue.
 
 The more direct fix is to replace the single platform account with N sub-accounts: `platform-00` to `platform-15`. Each top-up picks one, either at random or by hashing the user id.
 
+```mermaid
+flowchart LR
+    A[top up Asha] --> P3[platform-03]
+    B[top up Ravi] --> P11[platform-11]
+    C[top up Meera] --> P7[platform-07]
 ```
- top up Asha  ──▶ platform-03
- top up Ravi  ──▶ platform-11
- top up Meera ──▶ platform-07      16 rows, 16 queues, about 16x the throughput
-```
+
+16 rows, 16 queues, about 16x the throughput.
 
 * The platform balance is the sum of the sub-accounts. Invariant 1 does not change: all accounts, sub-accounts included, add up to 0.
 * Platform accounts may go below zero, so a sub-account never runs out and never needs rebalancing.
@@ -95,9 +97,10 @@ Hashing by user id spreads users evenly and keeps one user's top ups on one sub-
 
 Even after splitting the account, we should not let top-ups consume every connection. Give them a separate, smaller connection pool—a bulkhead—so they cannot use the connections transfers need.
 
-```
- transfer pool   (8 connections)  ──▶ Postgres
- top up pool     (4 connections)  ──▶ Postgres
+```mermaid
+flowchart LR
+    TP["transfer pool (8 connections)"] --> PG[(Postgres)]
+    UP["top up pool (4 connections)"] --> PG
 ```
 
 Inside the top up transaction, set `SET LOCAL lock_timeout = '1s'`. A top up that cannot get the lock fails fast with an error, and the caller retries with the **same idempotency key** (chapter 6), so the retry is safe.

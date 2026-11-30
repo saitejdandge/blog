@@ -51,7 +51,7 @@ Everything that must be atomic is inside the transaction. Everything else—noti
 * **Beyond one database.** One primary with partitions goes a long way. If writes outgrow it, we can shard by account—but a transfer between two shards is no longer one database transaction. That is a different series.
 * **Numbers to measure.** Lock wait and request timeouts, the number of platform sub-accounts, the real bytes per entry, and the ledger version of the chapter 4 load test.
 
-The full design is written up separately as an RFC: [[RFC - Solution]].
+The full design is written up separately as an RFC: [[RFC-Wallet-Service-Final-Design]].
 
 For this series, though, the important part was the route, not just the destination. We did not start by declaring that we needed Kafka. We started with Asha sending 100 to Ravi, then asked what could go wrong.
 

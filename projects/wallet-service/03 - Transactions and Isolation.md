@@ -101,21 +101,28 @@ Asha has 500. Two requests arrive together: one sends 400 to Ravi, and the other
 
 At READ COMMITTED, that plain `SELECT` does not lock Asha's row.
 
-```
- Transfer 1: Asha -> Ravi, 400        Transfer 2: Asha -> Meera, 400
-
- BEGIN                                BEGIN
- SELECT Asha -> 500
-                                      SELECT Asha -> 500
- 500 >= 400, ok
-                                      500 >= 400, ok
- UPDATE Asha SET amount = 100
- UPDATE Ravi SET amount = 400
-                                      UPDATE Asha SET amount = 100   waits for Transfer 1's row lock
- COMMIT
-                                      UPDATE Asha SET amount = 100   runs, writes the same 100
-                                      UPDATE Meera SET amount = 400
-                                      COMMIT
+```mermaid
+sequenceDiagram
+    participant T1 as Transfer 1<br/>Asha to Ravi, 400
+    participant DB as Postgres
+    participant T2 as Transfer 2<br/>Asha to Meera, 400
+    T1->>DB: BEGIN
+    T2->>DB: BEGIN
+    T1->>DB: SELECT Asha
+    DB-->>T1: 500
+    T2->>DB: SELECT Asha
+    DB-->>T2: 500
+    Note over T1: 500 >= 400, ok
+    Note over T2: 500 >= 400, ok
+    T1->>DB: UPDATE Asha = 100
+    T1->>DB: UPDATE Ravi = 400
+    T2->>DB: UPDATE Asha = 100
+    Note over T2,DB: waits for Transfer 1's row lock
+    T1->>DB: COMMIT
+    Note over T2,DB: lock released, writes the same 100
+    T2->>DB: UPDATE Meera = 400
+    T2->>DB: COMMIT
+    Note over DB: Asha 100, Ravi 400, Meera 400. Total 900
 ```
 
 | | Before | Expected | Got |
@@ -141,7 +148,7 @@ The receiver side breaks the same way. Two people send 100 to Ravi at the same m
 
 For this story, we will take the third way. A transfer touches two rows and has several rules to check—both accounts exist, the sender has enough, and later the account type and status are valid.
 
-Locking first makes the promise explicit: “the values I read are still protected while I decide what to write.” It will also continue to make sense once the transfer starts writing ledger rows instead of changing a balance column.
+Locking first makes the promise explicit: “the values we read are still protected while we decide what to write.” It will also continue to make sense once the transfer starts writing ledger rows instead of changing a balance column.
 
 ## The next problem we choose
 

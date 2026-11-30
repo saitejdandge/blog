@@ -147,17 +147,22 @@ val key = runCatching { UUID.fromString(keyText) }
 
 ### Two copies at the same moment
 
-```
- Copy 1                                   Copy 2
-
- BEGIN                                    BEGIN
- INSERT key   -> inserted
-                                          INSERT key   waits: copy 1 has not committed the same key yet
- lock, check, update, store answer
- COMMIT
-                                          the insert sees the committed key -> does nothing (0 rows)
-                                          SELECT key -> stored 202, same hash
-                                          COMMIT, return the stored 202
+```mermaid
+sequenceDiagram
+    participant C1 as Copy 1
+    participant DB as Postgres
+    participant C2 as Copy 2
+    C1->>DB: BEGIN, INSERT key
+    DB-->>C1: inserted
+    C2->>DB: BEGIN, INSERT key
+    Note over C2,DB: waits, copy 1 has not committed the same key yet
+    C1->>DB: lock, check, update, store answer
+    C1->>DB: COMMIT
+    DB-->>C2: key already exists, 0 rows inserted
+    C2->>DB: SELECT key
+    DB-->>C2: stored 202, same hash
+    C2->>DB: COMMIT
+    Note over C2: returns the stored 202, moves no money
 ```
 
 The primary key on `idem_key` makes the second insert wait for the first transaction. If copy 1 commits, copy 2 returns the stored answer. If copy 1 rolls back, copy 2's insert succeeds and runs the transfer itself.

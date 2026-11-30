@@ -132,38 +132,38 @@ A daily job on the read replica checks what a single stream cannot:
 
 Top ups come from a card or bank payment provider. Our ledger says what we think happened. The provider's daily settlement file says what really happened to the money.
 
-```
- provider settlement file ──┐
-                            ├──▶ match by provider payment id ──▶ matched
- our TOP_UP transactions ───┘                                 ──▶ only on their side: we missed a top up
-                                                              ──▶ only on our side: we credited money we never got
-                                                              ──▶ amounts differ
+```mermaid
+flowchart LR
+    S[provider settlement file] --> M{match by provider payment id}
+    L[our TOP_UP transactions] --> M
+    M --> ok[matched]
+    M --> a[only on their side: we missed a top up]
+    M --> b[only on our side: we credited money we never got]
+    M --> c[amounts differ]
 ```
 
 The provider's payment id is the idempotency key we already use for top ups (chapter 6), so matching is a join. Anything that does not match goes to a queue for a person to investigate.
 
 ## Putting the whole path together
 
-```
- Client
-   │  POST /accounts/transfer   Idempotency-Key
-   ▼
- wallet-service
-   │  BEGIN
-   │    idempotency key
-   │    lock accounts (users by id, platform last)
-   │    insert transaction + 2 entries   (current month's partition)
-   │    update account balance + last_seq
-   │    insert outbox events
-   │  COMMIT
-   ▼
- Postgres primary ──WAL──▶ standby, read replica
-   │
-   └── outbox ──relay──▶ Kafka: ledger.entries (key = account id)
-                              ├──▶ notifications
-                              ├──▶ history / statements read model
-                              ├──▶ warehouse, fraud
-                              └──▶ reconciliation ◀── provider settlement files
+```mermaid
+flowchart TD
+    Client -->|"POST /accounts/transfer + Idempotency-Key"| WS[wallet-service]
+    subgraph tx [One database transaction]
+        t1[insert idempotency key] --> t2[lock accounts: users by id, platform last]
+        t2 --> t3[insert transaction + 2 entries]
+        t3 --> t4[update account balance + last_seq]
+        t4 --> t5[insert outbox events]
+    end
+    WS --> t1
+    t5 --> PG[(Postgres primary)]
+    PG -->|WAL| R[standby and read replica]
+    PG -->|outbox relay| K[Kafka: ledger.entries, key = account id]
+    K --> N[notifications]
+    K --> H[history and statements read model]
+    K --> W[warehouse, fraud]
+    K --> RC[reconciliation]
+    PS[provider settlement files] --> RC
 ```
 
 We started with two balance updates and a happy-path demo. We ended with a short, strongly consistent write transaction, an append-only history, asynchronous consumers, and checks that tell us when the story stops adding up.

@@ -24,19 +24,23 @@ COMMIT;                                      -- locks released
 
 ## The same race, now with locks
 
-```
- Transfer 1: Asha -> Ravi, 400        Transfer 2: Asha -> Meera, 400
-
- BEGIN                                BEGIN
- lock Asha, Ravi
-                                      lock Asha, Meera     waits...
- read Asha = 500, ok
- Asha = 100, Ravi = 400
- COMMIT, locks released
-                                      gets the locks
-                                      read Asha = 100
-                                      100 < 400: refused (422)
-                                      COMMIT
+```mermaid
+sequenceDiagram
+    participant T1 as Transfer 1<br/>Asha to Ravi, 400
+    participant DB as Postgres
+    participant T2 as Transfer 2<br/>Asha to Meera, 400
+    T1->>DB: BEGIN, lock Asha and Ravi
+    DB-->>T1: locks granted
+    T2->>DB: BEGIN, lock Asha and Meera
+    Note over T2,DB: waits, Asha is locked
+    T1->>DB: read Asha = 500, ok
+    T1->>DB: Asha = 100, Ravi = 400
+    T1->>DB: COMMIT, locks released
+    DB-->>T2: locks granted
+    T2->>DB: read Asha
+    DB-->>T2: 100
+    Note over T2: 100 < 400, refused (422)
+    T2->>DB: COMMIT
 ```
 
 This time the second transfer reads after the first one commits. It sees 100 and refuses. The overspend is gone, and so is the lost credit on the receiver side.
@@ -45,11 +49,20 @@ This time the second transfer reads after the first one commits. It sees 100 and
 
 The first time we run this version, another problem appears. Asha sends to Ravi while Ravi sends to Asha:
 
-```
- Transfer 1: Asha -> Ravi             Transfer 2: Ravi -> Asha
-
- lock Asha                            lock Ravi
- lock Ravi   waits for Transfer 2     lock Asha   waits for Transfer 1
+```mermaid
+sequenceDiagram
+    participant T1 as Transfer 1<br/>Asha to Ravi
+    participant DB as Postgres
+    participant T2 as Transfer 2<br/>Ravi to Asha
+    T1->>DB: lock Asha
+    DB-->>T1: granted
+    T2->>DB: lock Ravi
+    DB-->>T2: granted
+    T1->>DB: lock Ravi
+    Note over T1,DB: waits for Transfer 2
+    T2->>DB: lock Asha
+    Note over T2,DB: waits for Transfer 1
+    Note over T1,T2: deadlock, nobody can move
 ```
 
 Each transaction is holding the row the other one needs. Neither can make progress. Postgres eventually notices—after `deadlock_timeout`, one second by default—and aborts one with error `40P01`.
@@ -62,7 +75,7 @@ Now both transfers try to lock Asha (id 1) first. One gets it and the other wait
 
 ## The code
 
-This is the shape of the transfer in `wallet-service` today (`AccountRepository.kt`). I have left out idempotency for the moment; that problem deserves its own chapter.
+This is the shape of the transfer in `wallet-service` today (`AccountRepository.kt`). We have left out idempotency for the moment; that problem deserves its own chapter.
 
 ```kotlin
 private const val SELECT_ACCOUNTS_FOR_UPDATE =
