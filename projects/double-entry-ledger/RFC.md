@@ -58,7 +58,7 @@ All monetary values are stored in **smallest currency minor units** (`BIGINT`, e
 
 SQL
 
-```
+``` sql
 -- 1. Chart of Accounts
 CREATE TABLE accounts (
     account_id        UUID PRIMARY KEY,
