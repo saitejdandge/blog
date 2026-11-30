@@ -3,8 +3,8 @@ title: Saitej's Blog
 description: Writing on backend engineering, systems and things I'm learning.
 ---
 
-Welcome. This is the home of my blog.
+I write about solving backend engineering problems.
 
-## Posts
+## Projects
 
-- [[posts/hello-world|Hello, world]]
+- [[projects/double-entry-ledger/index|Double Entry Ledger]]

@@ -1,13 +1,9 @@
 # RFC-001: Multi-Tenant Double-Entry Ledger & Automated Reconciliation Engine
 
 - **Author:** Engineering
-    
 - **Status:** Draft / Request for Comments
-    
 - **Target Tier:** Tier-0 Financial Core
-    
 - **SLOs:** 99.99% availability | p99 write latency less than 50ms | Zero silent balance drift
-    
 
 ## 1. Summary & Goals
 
@@ -154,14 +150,14 @@ External PSPs settle asynchronously in batches (T+1 or intraday) and frequently 
 
 ## 5. Failure Modes & Mitigations
 
-|**Failure Scenario**|**Blast Radius**|**Detection**|**Mitigation & Recovery**|
-|---|---|---|---|
-|**Client/Gateway Retry Storm**|Duplicate charge or double credit|High `UNIQUE` constraint hits on `(tenant_id, idempotency_key)`|Return the original committed `journal_id` and `200 OK` on idempotency collision with matching payload hash; return `409 Conflict` if payload differs.|
-|**Hot-Account Row Lock Contention**|p99 latency spike across unrelated tenants sharing a clearing account|Lock wait time > 10ms on `account_balances`|Route writes across 32–64 `parent_account_id` shards using `hash(journal_id) % N`; aggregate shard balances via materialized view or scheduled rollup.|
-|**DB Commit Succeeds, Kafka Publish Fails**|Downstream notifications/analytics lag behind ledger|`ledger_outbox` unpublished row age > 5s|Transactional outbox guarantees atomicity; background relay polls unpublished rows with exponential backoff and idempotent Kafka producer keys (`journal_id`).|
-|**Out-of-Order PSP Settlement Feed**|False-positive reconciliation breaks|Spike in `MISSING_INTERNAL` breaks|Hold unmatched external records in a 2-hour grace state before alerting; re-run matching pass automatically when late webhooks arrive.|
-|**Buggy Downstream Consumer Replay**|Corrupt downstream read models|Consumer offset lag or checksum mismatch|Ledger events carry monotonic `account_version` per account; consumers ignore events where `event.version <= last_processed_version`.|
-|**Database Primary Failover**|Brief write unavailability (5–15s)|Health check & connection pool errors|Synchronous replication (`RPO = 0`) across AZs; clients use jittered retries with identical idempotency keys.|
+| Failure scenario | Blast radius | Detection | Mitigation and recovery |
+| --- | --- | --- | --- |
+| Client/gateway retry storm | Duplicate charge or double credit | High `UNIQUE` constraint hits on `(tenant_id, idempotency_key)` | Return the original committed `journal_id` and `200 OK` when the payload hash matches. Return `409 Conflict` if it differs. |
+| Hot-account row lock contention | p99 latency spike across unrelated tenants sharing a clearing account | Lock wait time greater than 10 ms on `account_balances` | Route writes across 32–64 `parent_account_id` shards using `hash(journal_id) % N`; aggregate shard balances with a materialized view or scheduled rollup. |
+| DB commit succeeds, Kafka publish fails | Downstream notifications and analytics lag behind the ledger | `ledger_outbox` unpublished row age greater than 5 s | Use the transactional outbox for atomicity. A background relay polls unpublished rows with exponential backoff and idempotent Kafka producer keys based on `journal_id`. |
+| Out-of-order PSP settlement feed | False-positive reconciliation breaks | Spike in `MISSING_INTERNAL` breaks | Hold unmatched external records in a two-hour grace state before alerting; rerun matching automatically when late webhooks arrive. |
+| Buggy downstream consumer replay | Corrupt downstream read models | Consumer offset lag or checksum mismatch | Include a monotonic `account_version` in ledger events; consumers ignore events where `event.version <= last_processed_version`. |
+| Database primary failover | Brief write unavailability (5–15 s) | Health check and connection-pool errors | Use synchronous replication (`RPO = 0`) across availability zones; clients retry with jitter and identical idempotency keys. |
 
 ## 6. Key Metrics & Observability
 
