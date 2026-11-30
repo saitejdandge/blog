@@ -14,6 +14,7 @@ CREATE TABLE accounts (
 );
 ```
 
+
 | id | name | amount |
 |----|------|--------|
 | 1  | Asha | 500    |
