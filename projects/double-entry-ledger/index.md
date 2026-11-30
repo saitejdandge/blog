@@ -1,4 +1,4 @@
-# Double Entry Ledger
+# Wallet Service
 
 I want to build a wallet service, but I do not want to begin with a grand architecture diagram and pretend we knew the answer from day one.
 

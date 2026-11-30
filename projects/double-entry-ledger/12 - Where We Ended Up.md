@@ -55,4 +55,4 @@ The full design is written up separately as an RFC: [[RFC - Solution]].
 
 For this series, though, the important part was the route, not just the destination. We did not start by declaring that we needed Kafka. We started with Asha sending 100 to Ravi, then asked what could go wrong.
 
-Back to the start: [[index|Double Entry Ledger]]
+Back to the start: [[index|Wallet Service]]

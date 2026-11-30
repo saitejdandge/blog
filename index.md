@@ -7,4 +7,4 @@ I write about solving backend engineering problems.
 
 ## Projects
 
-- [[projects/double-entry-ledger/index|Double Entry Ledger]]
+- [[projects/double-entry-ledger/index|Wallet Service]]
