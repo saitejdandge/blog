@@ -8,6 +8,8 @@ By the end we will have a double-entry ledger, idempotency, row locking, partiti
 
 The examples come from `wallet-service` (Kotlin, Ktor, Postgres, HikariCP). When we move beyond the prototype, I will say so instead of quietly presenting proposed code as production code.
 
+The working prototype is on GitHub: [saitejdandge/wallet-service](https://github.com/saitejdandge/wallet-service).
+
 ## The story we are about to follow
 
 ```
@@ -50,6 +52,6 @@ The examples come from `wallet-service` (Kotlin, Ktor, Postgres, HikariCP). When
 11. [[11 - Kafka, Outbox and Reconciliation]]: events without dual writes, and checking the books
 12. [[12 - Where We Ended Up]]: the full picture and what is still open
 
-## Design
+## Final Design & Solution
 
 * [[RFC - Solution]]
