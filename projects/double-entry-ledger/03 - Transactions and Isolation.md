@@ -1,8 +1,10 @@
 # 3. Transactions and Isolation
 
+The first failure was easy to reproduce: stop the service between the two updates and money disappears. The fix is also familiar. Put both updates inside one database transaction.
+
 ## What a transaction gives us
 
-A transaction is a group of statements that is saved fully (`COMMIT`) or not at all (`ROLLBACK`). Databases promise four things, known as ACID:
+A transaction is a group of statements that Postgres saves fully (`COMMIT`) or throws away (`ROLLBACK`). People usually summarize the guarantees with the word ACID:
 
 | Letter | Promise | For our transfer |
 |---|---|---|
@@ -40,13 +42,17 @@ dataSource.connection.use { connection ->
 
 A crash between the two updates now rolls both back. The money from chapter 2 is safe.
 
-But atomicity is only the A. The I, isolation, decides what happens when two transfers run at the same time. To see why that matters we need a short detour through how Postgres isolates transactions.
+That is a good improvement, but notice what we have actually fixed: a crash in the middle of one transfer. We have not yet asked what happens when two transfers run at the same time.
+
+That is where the “I” in ACID—**isolation**—enters the story.
 
 ## Isolation in Postgres
 
 ### MVCC in one paragraph
 
-Postgres keeps several versions of a row. A reader sees a *snapshot*: the rows as they were committed at some moment. So readers never wait for writers and writers never wait for readers. Two writers of the **same row** do wait: the second one blocks until the first commits or rolls back.
+Postgres uses MVCC, which is a useful way of saying that it keeps several versions of a row. A reader sees a *snapshot* of what had been committed when its statement started. Readers normally do not wait for writers.
+
+Two writers trying to change the **same row** are different. The second writer waits for the first to commit or roll back. That sounds like it should protect our balance. It does not necessarily, because our application reads the balance first and only writes later.
 
 ### What can go wrong
 
@@ -74,7 +80,7 @@ Two details of READ COMMITTED are important for the rest of the series:
 
 ### Standard practices
 
-These are the habits most teams running Postgres in production follow:
+Here are the habits that matter when we take this beyond a local demo:
 
 | Practice | Why |
 |---|---|
@@ -87,9 +93,13 @@ These are the habits most teams running Postgres in production follow:
 | Let constraints guard the data (`CHECK (amount >= 0)`, `UNIQUE`) | the last line of defence when app code has a bug |
 | Money in `BIGINT` minor units (or `NUMERIC`), never `float` | floats round |
 
-## Why `BEGIN, UPDATE, UPDATE, COMMIT` is still wrong
+## The uncomfortable part: `BEGIN, UPDATE, UPDATE, COMMIT` is still wrong
 
-Our version 2 transfer is: read, check in the app, write a value computed in the app. At READ COMMITTED the read takes no lock. Asha has 500 and sends 400 to Ravi and 400 to Meera at the same moment:
+At this point it is tempting to say, “We have a transaction now, so we are done.” Let us try that with Asha's account.
+
+Asha has 500. Two requests arrive together: one sends 400 to Ravi, and the other sends 400 to Meera. Our code reads the balance, checks it in the application, and then writes a value calculated from what it read.
+
+At READ COMMITTED, that plain `SELECT` does not lock Asha's row.
 
 ```
  Transfer 1: Asha -> Ravi, 400        Transfer 2: Asha -> Meera, 400
@@ -115,7 +125,9 @@ Our version 2 transfer is: read, check in the app, write a value computed in the
 | Meera | 0 | 0 | 400 |
 | Total | 500 | 500 | **900** |
 
-Both transfers passed the balance check with the same old value. Each wrote a number it calculated from that old value, so the second write of Asha's row overwrote the first. This is a **lost update**: 400 was created from nothing, and the transaction did nothing to stop it. Atomicity protects against crashes. It does not protect against a neighbour.
+Both transfers passed the balance check using the same old value. Each wrote a number calculated from that old value, so the second write of Asha's row overwrote the first.
+
+This is a **lost update**. Four hundred has been created from nothing. The transaction protected us from a crash, but it did not protect us from our neighbour.
 
 The receiver side breaks the same way. Two people send 100 to Ravi at the same moment. Both read Ravi = 0, both write 100, and one credit disappears.
 
@@ -127,10 +139,16 @@ The receiver side breaks the same way. Two people send 100 to Ravi at the same m
 | Raise the isolation level | run at REPEATABLE READ or SERIALIZABLE, retry on `40001` | retry code around every transfer; many retries when one account is busy |
 | Lock the rows before reading | `SELECT ... FOR UPDATE`, then read, check and write | others wait in a queue |
 
-We take the third way. A transfer touches two rows and has several rules to check (both exist, enough money, later: account type and status). Locking first makes "what I read is still true when I write" explicit, and it keeps working when the transfer later writes rows that are not the account row (the ledger, chapter 7).
+For this story, we will take the third way. A transfer touches two rows and has several rules to check—both accounts exist, the sender has enough, and later the account type and status are valid.
 
-## What is next
+Locking first makes the promise explicit: “the values I read are still protected while I decide what to write.” It will also continue to make sense once the transfer starts writing ledger rows instead of changing a balance column.
 
-Lock the rows, and make sure two transfers can never lock them in an order that deadlocks.
+## The next problem we choose
+
+We will lock the rows before reading them. But two transfers touch two accounts, and locks introduce a new question:
+
+What happens when one transfer goes Asha → Ravi while another goes Ravi → Asha?
+
+Next we make the locks safe by taking them in a consistent order.
 
 Next: [[04 - Locking the Rows]]

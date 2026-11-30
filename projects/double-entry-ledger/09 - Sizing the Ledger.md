@@ -1,6 +1,8 @@
 # 9. Sizing the Ledger
 
-A balance column has a fixed size: one row per account. A ledger only grows. Before deciding anything, estimate how fast.
+We have just made an important promise: entries are never edited or deleted. That promise is excellent for auditability, but it means the ledger only moves in one direction.
+
+Before we decide how to store it, let us do the slightly unglamorous work of estimating how quickly it grows.
 
 ## Assumptions
 
@@ -12,9 +14,9 @@ A balance column has a fixed size: one row per account. A ledger only grows. Bef
 | Average per second | 20,000,000 / 86,400 ≈ 230 |
 | Peak per second (5x average) | about 1,200 |
 
-Peak is already above the 900 per second that one locked row could do in chapter 4. That is fine for user accounts, which are spread out. It is exactly why the platform account had to be split in chapter 8.
+The peak is already above the roughly 900 operations per second that one locked row handled in chapter 4. That is not automatically a problem for user accounts because their traffic is spread across many rows. It is exactly why the platform account needed to be split in chapter 8.
 
-## Size of one row
+## What does one entry cost?
 
 Postgres stores a row with a header of about 24 bytes plus a 4 byte pointer in the page. Then the columns:
 
@@ -41,11 +43,11 @@ Indexes are often as big as the table:
 | `transaction_id` | 16 bytes, random UUID | about 35 |
 | **All indexes** | | **about 95** |
 
-So **about 200 bytes per ledger entry**, indexes included. The `transaction` row with its index is about 100 bytes.
+The estimate is **about 200 bytes per ledger entry**, including indexes. A `transaction` row and its index add roughly another 100 bytes.
 
-These are estimates. After loading test data, measure with `SELECT pg_size_pretty(pg_total_relation_size('ledger_entry'))` and replace them.
+These are estimates, not a promise from Postgres. After loading test data, we should measure with `SELECT pg_size_pretty(pg_total_relation_size('ledger_entry'))` and replace the estimate.
 
-## Growth
+## The number that should make us pause
 
 | | Per day | Per month | Per year |
 |---|---|---|---|
@@ -53,26 +55,28 @@ These are estimates. After loading test data, measure with `SELECT pg_size_prett
 | Transactions | 20 million rows, 2 GB | 60 GB | 730 GB |
 | **Ledger total** | **10 GB** | **300 GB** | **3.6 TB** |
 
-And on top of that:
+And that is before the costs around the table:
 
 * **WAL.** Every insert is also written to the write-ahead log. It is recycled, but replicas and point-in-time backups need it.
 * **Copies.** A standby and a read replica mean the 3.6 TB is stored three times. Backups add more.
 * **Retention.** Financial records are usually kept for years (often 7 or more; the exact number depends on the regulator). Five years is about 18 TB of ledger.
 * **Idempotency keys.** About 300 bytes each (the stored response is most of it), so about 6 GB a day. Kept for 24 hours, that is a small, steady 6 GB. Never cleaned up, it is another 2 TB a year.
 
-## What breaks as it grows
+## Where the size starts to hurt
 
 ### 1. Size turns into waiting
 
 The `(account_id, seq)` index alone grows by about 500 GB a year. A database server has maybe 64 to 256 GB of memory. Once the index does not fit, an insert often has to read an index page from disk first. Random UUIDs in the `transaction_id` index make it worse: every insert lands on a different page.
 
-Those inserts happen **while the account locks are held** (chapter 7). A slower insert means a longer lock, a longer queue behind it, and connections waiting longer in the pool (chapter 8). The size of the table becomes a latency problem for every transfer.
+Those inserts happen **while the account locks are held** (chapter 7). A slower insert means a longer lock, a longer queue, and more connections waiting in the pool (chapter 8).
 
-### 2. The balance read gets slower
+The size of the ledger has turned into a latency problem for a transfer that only wanted to move 100.
+
+### 2. Even finding the balance gets slower
 
 The balance is "the latest entry of this account" (chapter 7). It is one index lookup, but in an index of billions of rows that does not fit in memory, so it often needs a disk read. It also runs inside the locked part of every transfer.
 
-### 3. Maintenance takes hours
+### 3. Maintenance starts taking hours
 
 * An append-only table still needs `VACUUM`. Postgres must "freeze" old rows to avoid transaction id wraparound, and on a multi-terabyte table that pass reads everything and takes hours.
 * Adding an index, restoring a backup or building a new replica takes hours or days.
@@ -89,9 +93,9 @@ Deleting expired idempotency keys row by row leaves dead rows that vacuum must c
 
 History pages and statements read a lot of rows. They use the same connection pool and the same memory as transfers.
 
-## Two problems to solve
+## So we have two problems now
 
-1. **Keep the working set small**, so the hot part of the data stays in memory and old data can be moved away cheaply.
-2. **Keep the locked part of a transfer short**, so connections do not pile up.
+1. **Keep the working set small**, so the recent part stays in memory and old data can move away cheaply.
+2. **Keep the locked part of a transfer short**, so connections do not pile up while Postgres searches through history.
 
 Next: [[10 - Partitioning the Ledger]]

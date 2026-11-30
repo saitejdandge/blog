@@ -1,6 +1,10 @@
 # 5. Retries and Double Payments
 
-## A timeout does not mean "not done"
+The locking design kept the money correct. It also gave us a queue.
+
+That queue creates the next story. A client waits for a response, the request waits for a database connection, and eventually somebody on the client side decides it has waited long enough.
+
+## A timeout does not mean “not done”
 
 A transfer crosses several hops. It can fail at any of them:
 
@@ -18,20 +22,22 @@ A transfer crosses several hops. It can fail at any of them:
 | 5, 6: commit done, the answer is lost on the way back | **yes** |
 | the client stops waiting while the request sits in a queue | **maybe**, it may commit later |
 
-From the phone, all of these look the same: no answer, or a timeout. The client cannot tell "never happened" from "happened, but I did not hear about it".
+From the phone, all of these look the same: no answer, or a timeout. The phone cannot tell the difference between “the transfer never happened” and “the transfer happened, but the answer got lost.”
 
 ## Retries come from everywhere
 
-The client is not the only one who retries:
+Of course the client retries. That is what reliable software is supposed to do:
 
 * the mobile app retries on timeout, or when the network comes back,
 * the user taps "Pay" again because nothing happened,
 * an HTTP library or a load balancer retries a request that timed out,
 * a background job or a Kafka consumer processes the same message again after a restart.
 
-Retrying is the right thing to do for reliability. Without retries, every network blip is a failed payment. So the service has to make retries safe, not prevent them.
+Retrying is the right thing to do. Without retries, every network blip becomes a failed payment and the user has to try again by hand.
 
-## The double payment
+The service therefore has to make retries safe. Telling everyone not to retry is not a reliability strategy.
+
+## The moment we pay twice
 
 ```
  Phone                         wallet-service                 Postgres
@@ -43,9 +49,13 @@ Retrying is the right thing to do for reliability. Without retries, every networ
                     ◀───────── 202
 ```
 
-Asha wanted to send 100 once. She sent 200. Every invariant from chapter 3 and 4 still holds: no money was created, no account went negative. The database did exactly what it was told, twice. Invariant 3, "one request moves money at most once", is the one that broke.
+Asha wanted to send 100 once. She sent 200.
 
-## We already saw it happen
+This is an uncomfortable failure because most of our safeguards still look healthy. No money was created. No account went negative. The database did exactly what it was told—twice.
+
+Only invariant 3 broke: one user action should move money at most once.
+
+## We have already seen a version of this
 
 In the 20,000 user load test from chapter 4:
 
@@ -55,11 +65,11 @@ In the 20,000 user load test from chapter 4:
 | Requests the client gave up on (timeout or error) | 20,280 |
 | Transfers saved in the database, but the client saw a failure | **5,888** |
 
-The test script counts this by comparing the receiver's final balance with the number of 202 answers.
+The test script finds this by comparing the receiver's final balance with the number of 202 answers.
 
-The k6 script did not retry. A real client would have retried those 5,888, and each retry would have been a second payment.
+The k6 script did not retry. A real client would have retried those 5,888 requests. Without another safeguard, each retry would have been a second payment.
 
-## Ideas that do not work
+## The tempting fixes are not fixes
 
 | Idea | Why not |
 |---|---|
@@ -68,10 +78,12 @@ The k6 script did not retry. A real client would have retried those 5,888, and e
 | Ask the client to check the balance before retrying | another transfer may have changed the balance in between; it is a guess |
 | Make the service faster so it never times out | timeouts also come from the network; you cannot remove them all |
 
-The server cannot tell a retry from a new payment by looking at the request body. Only the client knows "this is the same payment I tried before". So the client must say so.
+The server cannot tell a retry from a new payment by looking at the request body. Two genuine purchases can have the same sender, receiver and amount.
 
-## What is next
+Only the client knows, “This is the same payment I tried before.” So the client needs a way to tell us that.
 
-The client sends a unique key per payment, and sends the same key on every retry. The server remembers keys it has seen.
+## The next piece of the story
+
+The client will create one unique key for each payment attempt. Every retry of that attempt will carry the same key, and the server will remember what happened under it.
 
 Next: [[06 - Idempotency Keys]]

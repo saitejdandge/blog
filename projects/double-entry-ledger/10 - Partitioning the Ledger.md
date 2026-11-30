@@ -1,6 +1,10 @@
 # 10. Partitioning the Ledger
 
-## The idea
+The estimate from the last chapter is too large for us to treat the ledger as one undifferentiated pile of rows. Most requests care about recent money movement. Auditors care about old movement, but they do not need yesterday's pages sitting in the same working set.
+
+The natural next question is: can we keep the table looking like one table to the application while storing it in smaller pieces?
+
+## The idea: one logical table, many physical pieces
 
 Split one huge table into many smaller tables by time, and let Postgres treat them as one. Postgres calls this **declarative partitioning**. Queries and inserts still use `ledger_entry`. Postgres sends each row to the right partition, and skips partitions a query cannot need (**partition pruning**).
 
@@ -20,7 +24,7 @@ Split one huge table into many smaller tables by time, and let Postgres treat th
 | **Month** | **300 GB** | **60** | the current month's indexes are small enough to stay mostly in memory |
 | Day | 10 GB | 1,800 | too many partitions; planning a query that cannot prune gets slow |
 
-Monthly it is. If volume grows ten times, revisit (weekly).
+For these numbers, monthly partitions are a reasonable starting point. If volume grows ten times, we revisit the choice—possibly with weekly partitions.
 
 ## The table
 
@@ -51,27 +55,27 @@ The `transaction` table is partitioned the same way, by `created_at`.
 
 Indexes created on the parent are created on every partition, including future ones.
 
-## What partitioning takes away
+## The price of making the table manageable
 
-Partitioning is not free. Three things from chapter 7 change.
+Partitioning is not free. Three guarantees from chapter 7 need a second look.
 
 ### 1. No global unique constraint
 
 In Postgres, a unique constraint on a partitioned table must include the partition key. `PRIMARY KEY (id)` has to become `PRIMARY KEY (id, created_at)`. And `UNIQUE (account_id, seq)`, our safety net, could only be enforced inside one month, which makes it useless.
 
-So the guarantee that `seq` never repeats must come from somewhere else: the account row lock, plus `last_seq` stored on the account (next section). Reconciliation (chapter 11) checks for gaps and repeats after the fact.
+So the guarantee that `seq` never repeats has to come from somewhere else: the account row lock plus `last_seq` stored on the account, which we will add in the next section. Reconciliation (chapter 11) checks for gaps and repeats after the fact.
 
 ### 2. No simple foreign key to `transaction`
 
 A foreign key to a partitioned table must point at its full primary key, `(id, created_at)`. We drop the foreign key from `ledger_entry` to `transaction`. Both are written in the same database transaction, and invariant 2 ("every transaction has one debit and one credit") is checked by reconciliation.
 
-### 3. "The latest entry" is no longer cheap
+### 3. “The latest entry” is no longer cheap
 
 `ORDER BY seq DESC LIMIT 1` without a time filter cannot prune. Postgres has to look into every partition's index. For an account that has been quiet for a year, it walks back through twelve cold partitions. And this read happens inside the locked part of every transfer.
 
-## The balance moves to the account row
+## Put the current position where we already lock
 
-Every transfer already locks the account row. So keep the account's current position on that row, and update it in the same transaction:
+Every transfer already locks the account row. We can use that fact instead of fighting it: keep the account's current position on that row, and update it in the same transaction as the ledger entries.
 
 ```sql
 ALTER TABLE account
@@ -91,9 +95,9 @@ ALTER TABLE account
  COMMIT
 ```
 
-The locked part of a transfer no longer reads the ledger at all. It reads two rows it already locked, and appends to the current month's partition.
+The locked part of a transfer no longer searches the ledger for the current balance. It reads the two rows it already locked, then appends to the current month's partition.
 
-This looks a lot like the `wallet-service` code from chapter 4: `SELECT ... FOR UPDATE`, then `UPDATE accounts SET amount = ?`. The balance column is back. The difference is what it means:
+This looks a lot like the `wallet-service` code from chapter 4: `SELECT ... FOR UPDATE`, then `UPDATE accounts SET amount = ?`. The balance column has come back, but it means something different now:
 
 | | Chapter 2 | Now |
 |---|---|---|
@@ -103,7 +107,7 @@ This looks a lot like the `wallet-service` code from chapter 4: `SELECT ... FOR 
 
 Two numbers that must always be equal is a risk. It is safe here because both are written in one transaction, under one lock. And it is checked: `account.balance` must equal the `balance_after` of the entry with `seq = account.last_seq`.
 
-## Queries must give a time range
+## Teach reads to tell Postgres what time they need
 
 Pruning only works when the query says which time it needs. History uses keyset pagination by time, which is also faster than `OFFSET`:
 
@@ -122,7 +126,7 @@ LIMIT 50;
 
 The app shows recent history by default and asks for an explicit date range for older months.
 
-## Running the partitions
+## Living with partitions
 
 | Task | How |
 |---|---|
@@ -146,7 +150,7 @@ WHERE idem_key IN (
 );
 ```
 
-## Less waiting for connections
+## What this does for waiting connections
 
 Partitioning makes the hot data small. These keep the locked part short and the pool free:
 
@@ -168,8 +172,10 @@ Partitioning makes the hot data small. These keep the locked part short and the 
 | Vacuum and freeze | the whole table, hours | one partition at a time |
 | Unique `(account_id, seq)` | enforced by the database | enforced by the lock and `last_seq`, checked by reconciliation |
 
-## What is next
+The transfer is now short and contains only what must be atomic. But we have not finished the story.
 
-The transfer is now short and only does what must be atomic. But other systems need to know a transfer happened: the user wants a notification, finance wants reports, and someone has to keep checking that all these invariants really hold. None of that should run inside the transaction.
+Other systems still need to know that a transfer happened. The user wants a notification, finance wants reports, and somebody has to keep checking that the books still balance.
+
+None of that should run while we hold account locks. We need a way to publish what happened without creating another version of the two-write problem.
 
 Next: [[11 - Kafka, Outbox and Reconciliation]]

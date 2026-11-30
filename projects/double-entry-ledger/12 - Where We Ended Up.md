@@ -1,8 +1,12 @@
 # 12. Where We Ended Up
 
-We started with one table and one `UPDATE`. Every piece added since was a reaction to something that broke.
+Let us rewind for a moment.
 
-## The path
+We started with one table and one `UPDATE`. It was not a foolish design. It was a useful first step that let us discover the real problems one at a time.
+
+Every piece we added after that was a response to something the previous version could not safely handle.
+
+## The path we took
 
 | Chapters | What broke | What we added | What it cost |
 |---|---|---|---|
@@ -14,7 +18,7 @@ We started with one table and one `UPDATE`. Every piece added since was a reacti
 | 9, 10 | the ledger grows by 3.6 TB a year, and size turns into lock time | monthly partitions, balance cached on the account row | no global unique `seq`, reconciliation must check it |
 | 11 | other systems need to know, without slowing the transfer | outbox, Kafka, reconciliation | at-least-once delivery, idempotent consumers |
 
-## What the transfer looks like now
+## What a transfer looks like now
 
 ```
  BEGIN
@@ -28,9 +32,9 @@ We started with one table and one `UPDATE`. Every piece added since was a reacti
  COMMIT
 ```
 
-Everything that must be atomic is inside. Everything else (notifications, reports, checks) is outside and reads events.
+Everything that must be atomic is inside the transaction. Everything else—notifications, reports and checks—happens outside and reads events.
 
-## The invariants, and what protects each
+## What protects the money now
 
 | Invariant | Protected by | Checked by |
 |---|---|---|
@@ -40,13 +44,15 @@ Everything that must be atomic is inside. Everything else (notifications, report
 | Every balance can be explained | append-only ledger, no `UPDATE`/`DELETE` on entries | per-account `seq` and balance stream |
 | Our ledger matches the real money | top ups keyed by provider payment id | settlement file reconciliation |
 
-## What is still open
+## What we still have to learn
 
-* **Optimistic locking for user accounts.** It is probably faster when collisions are rare. It needs a load test with many independent account pairs.
+* **Optimistic locking for user accounts.** It may be faster when collisions are rare. We need a load test with many independent account pairs rather than guessing.
 * **Pending and posted.** Money leaving to a bank is not instant and can fail days later. That needs a two-step state (hold the money as pending, then post or release it).
-* **Beyond one database.** One primary with partitions goes a long way. If writes outgrow it, shard by account. A transfer between accounts on two shards is no longer one transaction, which is a different series.
+* **Beyond one database.** One primary with partitions goes a long way. If writes outgrow it, we can shard by account—but a transfer between two shards is no longer one database transaction. That is a different series.
 * **Numbers to measure.** Lock wait and request timeouts, the number of platform sub-accounts, the real bytes per entry, and the ledger version of the chapter 4 load test.
 
-The full design is written up as an RFC: [[RFC - Solution]].
+The full design is written up separately as an RFC: [[RFC - Solution]].
+
+For this series, though, the important part was the route, not just the destination. We did not start by declaring that we needed Kafka. We started with Asha sending 100 to Ravi, then asked what could go wrong.
 
 Back to the start: [[index|Double Entry Ledger]]

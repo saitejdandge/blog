@@ -1,6 +1,8 @@
 # 11. Kafka, Outbox and Reconciliation
 
-## Work that does not belong in the transfer
+The transfer itself is now deliberately small. That is good, because the list of people interested in a transfer keeps getting longer.
+
+## Not everything belongs in the transfer
 
 After a transfer commits, many things should happen:
 
@@ -12,11 +14,13 @@ After a transfer commits, many things should happen:
 | Fraud | look at patterns of transfers |
 | Reconciliation | check that the ledger is right, and that it matches the bank |
 
-None of these can run inside the database transaction. They are slow, they call other systems, and chapter 3 said it plainly: no network calls while holding locks. If the notification service is down, transfers must keep working.
+It is tempting to do all of this immediately after inserting the ledger entries. We should resist that temptation.
 
-So the wallet publishes **events**, and the others read them at their own pace. Kafka is a good fit: it keeps events in order per key, stores them for days, and lets every consumer read at its own speed.
+These jobs are slow, they call other systems, and chapter 3 already gave us the rule: no network calls while holding account locks. If notifications are down, transfers should still work.
 
-## The dual write problem
+Instead, the wallet publishes **events**, and the other systems read them at their own pace. Kafka is a good fit: it keeps events in order per key, retains them for a while, and lets each consumer move at its own speed.
+
+## The dual-write trap
 
 The obvious code has a gap:
 
@@ -30,11 +34,11 @@ kafkaProducer.send(transferEvent)   // 2. tell the world
 | Commit, then send, and the service crashes in between | money moved, no event. The user is never notified, the warehouse is missing a transfer |
 | Send, then commit, and the commit fails | event sent. Everyone hears about a transfer that never happened |
 
-Two systems, the database and Kafka, cannot be written atomically. This is the **dual write** problem, the same shape as the two `UPDATE`s in chapter 2.
+The database and Kafka cannot be written atomically by that code. This is the **dual-write** problem, and it has the same shape as the two independent updates from chapter 2: there is a gap where one side has succeeded and the other has not.
 
-## The transactional outbox
+## The transactional outbox: write the fact first
 
-Write the event **into the database, in the same transaction as the money**. A separate process moves it to Kafka afterwards.
+Write the event **into the database, in the same transaction as the money**. A separate relay moves it to Kafka afterwards.
 
 ```sql
 CREATE TABLE outbox (
@@ -56,7 +60,7 @@ CREATE TABLE outbox (
  relay ──reads outbox──▶ Kafka topic ledger.entries ──▶ consumers
 ```
 
-Either the money moved and the events exist, or neither. The relay can crash and restart. The events wait in the table.
+Now either the money moved and the event exists, or neither happened. The relay can crash and restart; the event waits in the table instead of disappearing.
 
 ### The relay
 
@@ -67,7 +71,9 @@ Two common ways to move rows from the outbox to Kafka:
 | Change data capture (Debezium) | reads the Postgres write-ahead log and publishes each new outbox row | no polling, low delay. Outbox rows can be deleted right after insert, since the log already has them |
 | Poller | `SELECT ... FROM outbox ORDER BY id LIMIT 500 FOR UPDATE SKIP LOCKED`, publish, then delete | simple. `SKIP LOCKED` lets several pollers share the work |
 
-Either way the relay may publish an event, crash before marking it done, and publish it again. Delivery is **at least once**. The producer uses `acks=all` and `enable.idempotence=true` to avoid duplicates from its own retries, but consumers must still handle duplicates.
+There is still an important imperfection. The relay may publish an event, crash before marking it done, and publish it again after restarting. Delivery is **at least once**.
+
+The producer uses `acks=all` and `enable.idempotence=true` for its own retries, but consumers must still handle duplicates. We solved this problem for the API in chapter 6; now we solve it again on the reading side.
 
 ### The event
 
@@ -89,13 +95,15 @@ One event per ledger entry, keyed by account id:
 
 Kafka keeps the order of events with the same key, so all events of one account arrive in `seq` order on one partition. Consumers that care about one account (notifications, reconciliation) get a clean, ordered stream.
 
-### Consumers must be idempotent
+### Consumers must be idempotent too
 
 At least once means a consumer can see the same event twice. Each consumer keeps the `eventId`s it has processed (or makes its write an upsert), in the same transaction as its own work. This is chapter 6 again, on the reading side.
 
 ## Reconciliation
 
-Chapter 7 listed the invariants. Chapter 10 traded some database guarantees (global unique `seq`, a foreign key) for size. Reconciliation is how we know the invariants still hold. It **reports** problems. It never edits the ledger; a fix is always a new transaction.
+Chapter 7 listed the invariants. Chapter 10 traded some database guarantees—global unique `seq` and a simple foreign key—for a ledger we can operate at scale.
+
+Reconciliation is how we make sure those trade-offs have not allowed the books to drift. It **reports** problems. It never edits the ledger; a fix is always a new transaction.
 
 ### 1. Per account, as events arrive
 
@@ -106,7 +114,7 @@ A consumer on `ledger.entries` keeps the last `seq` and balance per account:
  expected balance  = last balance ± amount            else: balance_after is wrong
 ```
 
-It catches a problem seconds after it happens, which is when it is cheapest to investigate.
+That catches a problem seconds after it happens, while the trail is still short and the investigation is still cheap.
 
 ### 2. Whole ledger, on a schedule
 
@@ -134,7 +142,7 @@ Top ups come from a card or bank payment provider. Our ledger says what we think
 
 The provider's payment id is the idempotency key we already use for top ups (chapter 6), so matching is a join. Anything that does not match goes to a queue for a person to investigate.
 
-## The full write path
+## Putting the whole path together
 
 ```
  Client
@@ -158,8 +166,8 @@ The provider's payment id is the idempotency key we already use for top ups (cha
                               └──▶ reconciliation ◀── provider settlement files
 ```
 
-## What is next
+We started with two balance updates and a happy-path demo. We ended with a short, strongly consistent write transaction, an append-only history, asynchronous consumers, and checks that tell us when the story stops adding up.
 
-A look back at the whole path, and what is still open.
+There is one last chapter: a look back at how each failure led us here, and what we still have not solved.
 
 Next: [[12 - Where We Ended Up]]

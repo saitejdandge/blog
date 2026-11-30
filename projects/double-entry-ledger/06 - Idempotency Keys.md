@@ -1,8 +1,10 @@
 # 6. Idempotency Keys
 
-An operation is **idempotent** if doing it twice has the same effect as doing it once. A transfer is not idempotent by nature. We make it idempotent with a key.
+We now know the awkward truth about a payment API: the caller can be unsure whether the payment happened, while the server may already know that it did.
 
-## The contract
+The answer is an idempotency key. The name sounds abstract, but the idea is simple: “This key identifies this one payment. If you see it again, show me what happened the first time.”
+
+## The contract we make with the client
 
 * The client creates a new UUID for each payment the user starts, and sends it as the `Idempotency-Key` header.
 * On a retry of that payment, the client sends the **same** key.
@@ -26,11 +28,13 @@ CREATE TABLE idempotency_keys (
 );
 ```
 
-The important decision: the key is saved **in the same database transaction as the money**. So either both the key and the transfer exist, or neither does. There is no moment where money moved but the key is missing, or the key exists but money did not move.
+The important decision is where we save the key. It must be saved **in the same database transaction as the money**.
 
-A cache like Redis next to the database cannot give this promise. The key and the transfer would be two separate writes, and a crash between them brings back the double payment.
+That gives us a clean promise: either the key and the transfer exist together, or neither exists. There is no dangerous middle state where the money moved but the key was lost.
 
-## The flow
+A cache like Redis, sitting beside the database, cannot give us that promise by itself. The key and the transfer would be two separate writes. A crash between them would bring the double payment back.
+
+## What happens when a request arrives
 
 ```
  BEGIN
@@ -46,7 +50,7 @@ A cache like Redis next to the database cannot give this promise. The key and th
  COMMIT                                               money and key together
 ```
 
-## The code
+## The code behind the promise
 
 From `AccountRepository.kt` in `wallet-service`:
 
@@ -110,7 +114,7 @@ dataSource.connection.use { connection ->
 }
 ```
 
-The request hash catches a client bug: the same key sent with a different body.
+The request hash catches a client bug: the same key must not be reused for a different payment.
 
 ```kotlin
 private fun requestHash(request: TransferAmountRequest): String {
@@ -130,7 +134,7 @@ val key = runCatching { UUID.fromString(keyText) }
     .getOrElse { throw IllegalArgumentException("Idempotency-Key must be a UUID") }
 ```
 
-## Every case
+## Let us walk through the cases
 
 | Case | What happens |
 |---|---|
@@ -156,13 +160,15 @@ val key = runCatching { UUID.fromString(keyText) }
                                           COMMIT, return the stored 202
 ```
 
-The primary key on `idem_key` makes the second insert wait for the first transaction. If copy 1 commits, copy 2 returns the stored answer. If copy 1 rolls back, copy 2's insert succeeds and copy 2 runs the transfer. There is no window where both run.
+The primary key on `idem_key` makes the second insert wait for the first transaction. If copy 1 commits, copy 2 returns the stored answer. If copy 1 rolls back, copy 2's insert succeeds and runs the transfer itself.
+
+There is no window in which both copies move the money.
 
 ### What the stored answer means
 
-A retry returns the answer from the first time, even if balances changed since. It is a **receipt** of what happened, not the current balance. A client that wants the current balance calls the balance endpoint.
+A retry returns the answer from the first attempt, even if the balances have changed since then. That response is a **receipt**, not a promise that the balance is still current. A client that wants the current balance asks the balance endpoint.
 
-## Practices
+## A few details we should not forget
 
 | Practice | Why |
 |---|---|
@@ -171,10 +177,14 @@ A retry returns the answer from the first time, even if balances changed since. 
 | When money comes from outside, use the outside id as the key | for a top up from a card payment, the payment provider's id is the natural key. A webhook delivered twice then tops up once |
 | Do not store a key for 500 errors | a 500 is not a decision. The retry should run |
 
-## What is next
+## The new support ticket
 
-Money now moves exactly once per payment. Then a support ticket arrives: "My balance is 400, it should be 500. Where did my 100 go?"
+Money now moves once per payment. Then a support ticket arrives:
 
-We look at the `accounts` table. It says 400. That is all it can say. Every `UPDATE` overwrote the number before it. There is no history.
+> “My balance is 400. It should be 500. Where did my 100 go?”
+
+We look at the `accounts` table. It says 400. That is all it can say. Every `UPDATE` overwrote the number that came before it.
+
+Idempotency stopped us from paying twice. It did not give us a history.
 
 Next: [[07 - The Ledger]]

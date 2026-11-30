@@ -1,6 +1,8 @@
 # 1. The Problem
 
-We need a wallet. People have accounts, keep money in them and send money to each other. The platform can add money to an account (a top up), for example when someone pays in with a card.
+Let us start with a small request that sounds almost too easy: “Can we build a wallet?”
+
+People should have accounts, keep money in them and send money to each other. The platform should also be able to add money to an account when, for example, someone pays with a card.
 
 ```
    Platform ── adds 500 ──▶ Asha ── sends 100 ──▶ Ravi
@@ -8,7 +10,9 @@ We need a wallet. People have accounts, keep money in them and send money to eac
    Asha has 400        Ravi has 100
 ```
 
-It sounds like a CRUD app with one number per account. It is, until two things happen at the same time, or a network call fails at the wrong moment. This series is about those moments.
+The first version sounds like a CRUD app with one number per account. That is not an unreasonable place to begin. The trouble starts when two things happen at once, or when the network fails at exactly the wrong moment.
+
+Those are the moments we will follow through this series.
 
 ## What users need
 
@@ -28,9 +32,9 @@ It sounds like a CRUD app with one number per account. It is, until two things h
 * A user cannot send more than they have.
 * A transfer happens fully or not at all.
 
-## What "correct" means
+## Before we write code: what does “correct” mean?
 
-These must hold at every moment, under any load, after any crash:
+Before choosing tables or frameworks, let us write down what we refuse to compromise on. These properties must hold under load and after a crash:
 
 | # | Invariant |
 |---|---|
@@ -39,14 +43,16 @@ These must hold at every moment, under any load, after any crash:
 | 3 | One request from the user moves money at most once, even if it is sent many times |
 | 4 | We can explain every balance: which movements made it what it is |
 
-Speed matters too, but a fast wallet that loses money is worse than a slow one. Every chapter checks these invariants first, then looks at speed.
+Speed matters, of course. But a fast wallet that loses money is worse than a slow one. We will check correctness first and measure speed only after the money is safe.
 
 ## Not in scope
 
 Login, permissions, currencies, fees and refunds.
 
-## What is next
+## Our first attempt
 
-We build the simplest service that meets the requirements, and see how long it survives.
+Now that we know what “correct” means, we can make a deliberately modest first attempt: one table, one balance, and two updates per transfer.
+
+It will work in the happy-path demo. Then we will find out how quickly a happy-path demo stops being enough.
 
 Next: [[02 - A Simple Wallet]]

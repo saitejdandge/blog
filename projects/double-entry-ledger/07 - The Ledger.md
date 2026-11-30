@@ -1,14 +1,16 @@
 # 7. The Ledger
 
-## Two problems with a balance column
+The retry problem is solved, but our balance is still a dead end. It tells us where we are, not how we got there.
 
-**No history.** `UPDATE accounts SET amount = 400` destroys the 500 that was there. We cannot answer "why is my balance 400", show a statement, or find the transfer that caused a wrong balance. A regulator or an auditor will ask for all three.
+## The balance column has reached its limit
 
-**Money from nowhere.** A top up does `amount = amount + 500` on one row. The total money in the system just grew by 500, and no row says where it came from. "The total never changes" (invariant 1) cannot even be checked, because top ups change it on purpose.
+**First, there is no history.** `UPDATE accounts SET amount = 400` destroys the 500 that was there. When someone asks, “Why is my balance 400?”, we cannot show a statement or point to the transfer that caused it.
 
-Accountants solved both problems a few hundred years ago.
+**Second, top-ups appear from nowhere.** A top up does `amount = amount + 500` on one row. The total money in the system grows by 500, but no row says where that 500 came from. We cannot even check “money was not created or lost” when the model has no account for the source.
 
-## Double entry
+This is not a new problem. Accountants solved it hundreds of years ago with double-entry bookkeeping.
+
+## The ledger idea
 
 Every money movement is written twice: a **debit** on the account the money leaves, and a **credit** on the account it arrives in. Same amount, same transaction.
 
@@ -27,7 +29,7 @@ Now every account, including the platform, adds up to zero, always:
  Platform -500   Asha 400   Ravi 100      -500 + 400 + 100 = 0
 ```
 
-If that sum is ever not zero, there is a bug, and the entries show which transaction caused it.
+If that sum is ever not zero, we have found a bug. More importantly, the entries give us somewhere to start looking.
 
 ## The tables
 
@@ -85,19 +87,25 @@ Top up Asha 500, top up Ravi 200, then Asha sends Ravi 100.
 | 5 | T3 transfer | Asha   | DEBIT  | 100 | 2 | 400 |
 | 6 | T3 transfer | Ravi   | CREDIT | 100 | 2 | 300 |
 
-Asha's balance is 400 (entry 5), Ravi's is 300, the platform's is -700. -700 + 400 + 300 = 0. And Asha's support ticket now has an answer: entries 2 and 5.
+Asha's balance is 400 (entry 5), Ravi's is 300, and the platform's is -700. The books still balance: -700 + 400 + 300 = 0.
 
-## Entries are never changed
+And Asha's support ticket finally has an answer. Her 500 came from entry 2; 100 left in entry 5.
 
-The ledger is append-only. A mistake is fixed with a new transaction that moves the money back (a reversal), never by editing or deleting an old entry. The database can enforce this for the application user:
+## We never rewrite the past
+
+The ledger is append-only. If we make a mistake, we create a new transaction that moves the money back. We do not edit the old entry and pretend it never happened.
+
+The database can enforce that rule for the application user:
 
 ```sql
 REVOKE UPDATE, DELETE ON ledger_entry, transaction FROM wallet_app;
 ```
 
-## The transfer, with a ledger
+## Rebuilding the transfer around the ledger
 
-Everything from chapters 3 to 6 stays: one transaction, idempotency key first, account rows locked in id order. What changes is the write: instead of two `UPDATE`s, we insert one `transaction` row and two `ledger_entry` rows.
+We do not throw away the work from the previous chapters. The transfer is still one database transaction. We still insert the idempotency key first, and we still lock account rows in id order.
+
+Only the final write changes. Instead of overwriting two balances, we insert one `transaction` row and two immutable `ledger_entry` rows.
 
 ```
  BEGIN
@@ -110,9 +118,11 @@ Everything from chapters 3 to 6 stays: one transaction, idempotency key first, a
  COMMIT
 ```
 
-The lock is still on the `account` row, even though we never update it. That matters: the latest-entry read in step 3 is only safe because nobody else can be between steps 3 and 5 for the same account. It also covers a brand new account with no entries yet. There is no entry row to lock, but there is always an account row.
+The lock is still on the `account` row, even though this version does not update that row. That detail matters. The latest-entry read is safe because nobody else can slip between reading the position and appending the next entry.
 
-`wallet-service` still updates a balance column. This is how its `transferAmount` changes for the ledger. It is a draft, not yet in the code:
+It also handles a brand new account. There may be no ledger entry to lock yet, but there is always an account row.
+
+The current `wallet-service` still updates a balance column. The following is the proposed shape of its ledger version; it is intentionally marked as draft because it is not yet in the service:
 
 ```kotlin
 private const val SELECT_LATEST_ENTRY =
@@ -162,9 +172,9 @@ A top up is the same code: the sender is the platform account, the type is `TOP_
 | 4 | No user account is below 0 | latest `balance_after` of user accounts |
 | 5 | One idempotency key belongs to at most one transaction | join keys and transactions |
 
-These are read-only queries. They run after every load test and, later, continuously (chapter 11).
+These are read-only checks. We can run them after every load test now, and continuously once we build reconciliation in chapter 11.
 
-## What it costs
+## The trade-off we just accepted
 
 | | Balance column | Ledger |
 |---|---|---|
@@ -174,8 +184,8 @@ These are read-only queries. They run after every load test and, later, continuo
 | Find a bug | impossible | which transaction, which entry |
 | Storage | fixed | grows forever (chapter 9) |
 
-## What is next
+The ledger gives us history and an audit trail, but it is not free. We now write more rows, and those rows never go away.
 
-Look at the top ups. Every one of them debits the **same** account, the platform. And every transfer locks its accounts. So every top up in the whole system now waits for the same row lock.
+There is one more problem hiding in the design. Every top-up debits the **same** platform account. Every top-up in the system is about to queue behind the same row lock.
 
 Next: [[08 - Hot Accounts]]

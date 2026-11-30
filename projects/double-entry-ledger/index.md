@@ -1,10 +1,14 @@
 # Double Entry Ledger
 
-Building a wallet, one problem at a time. The series starts with the simplest code that could work. Each chapter breaks it, then fixes it. The goal is not to show the final design first, but to show why every piece of it is there.
+I want to build a wallet service, but I do not want to begin with a grand architecture diagram and pretend we knew the answer from day one.
 
-The code comes from `wallet-service` (Kotlin, Ktor, Postgres, HikariCP). Where a step is not in the code yet, the chapter says so.
+So we will start with the simplest version that could possibly work. Then we will put it under pressure. A crash will expose the first gap. Concurrent transfers will expose the next one. A client retry will create a payment we did not mean to make. Each time, we will add one idea because the previous idea was not enough.
 
-## The path
+By the end we will have a double-entry ledger, idempotency, row locking, partitioning, Kafka and reconciliation. More importantly, we will know why each one arrived.
+
+The examples come from `wallet-service` (Kotlin, Ktor, Postgres, HikariCP). When we move beyond the prototype, I will say so instead of quietly presenting proposed code as production code.
+
+## The story we are about to follow
 
 ```
  a balance column
