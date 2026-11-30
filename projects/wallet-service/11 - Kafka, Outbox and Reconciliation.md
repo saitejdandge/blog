@@ -146,6 +146,25 @@ The provider's payment id is the idempotency key we already use for top ups (cha
 
 ## Putting the whole path together
 
+```sql
+BEGIN;
+INSERT INTO idempotency_keys (idem_key, request_hash, response_status, response_body)
+VALUES (:idem_key, :request_hash, 0, '')
+ON CONFLICT (idem_key) DO NOTHING;
+SELECT id, type, balance, last_seq FROM account WHERE id IN (:sender, :receiver) ORDER BY id FOR UPDATE;
+INSERT INTO transaction (id, type) VALUES (:tx_id, 'TRANSFER');
+INSERT INTO ledger_entry (transaction_id, account_id, direction, amount, seq, balance_after)
+VALUES (:tx_id, :sender,   'DEBIT',  :amount, :sender_seq + 1,   :sender_balance - :amount),
+       (:tx_id, :receiver, 'CREDIT', :amount, :receiver_seq + 1, :receiver_balance + :amount);
+UPDATE account SET balance = :sender_balance - :amount,   last_seq = :sender_seq + 1   WHERE id = :sender;
+UPDATE account SET balance = :receiver_balance + :amount, last_seq = :receiver_seq + 1 WHERE id = :receiver;
+INSERT INTO outbox (event_id, topic, event_key, payload)
+VALUES (gen_random_uuid(), 'ledger.entries', :sender::text,   :debit_event),
+       (gen_random_uuid(), 'ledger.entries', :receiver::text, :credit_event);
+UPDATE idempotency_keys SET response_status = 202, response_body = :response WHERE idem_key = :idem_key;
+COMMIT;
+```
+
 ```mermaid
 flowchart TD
     Client -->|"POST /accounts/transfer + Idempotency-Key"| WS[wallet-service]

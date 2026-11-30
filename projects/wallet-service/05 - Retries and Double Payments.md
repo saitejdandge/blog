@@ -43,6 +43,14 @@ The service therefore has to make retries safe. Telling everyone not to retry is
 
 ## The moment we pay twice
 
+```sql
+BEGIN;
+SELECT id, amount FROM accounts WHERE id IN (:sender, :receiver) ORDER BY id FOR UPDATE;
+UPDATE accounts SET amount = amount - :amount WHERE id = :sender;
+UPDATE accounts SET amount = amount + :amount WHERE id = :receiver;
+COMMIT;
+```
+
 ```mermaid
 sequenceDiagram
     participant P as Phone

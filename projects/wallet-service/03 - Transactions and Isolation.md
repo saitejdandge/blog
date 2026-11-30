@@ -101,6 +101,14 @@ Asha has 500. Two requests arrive together: one sends 400 to Ravi, and the other
 
 At READ COMMITTED, that plain `SELECT` does not lock Asha's row.
 
+```sql
+BEGIN;
+SELECT id, amount FROM accounts WHERE id = :sender;
+UPDATE accounts SET amount = :sender_new_amount WHERE id = :sender;
+UPDATE accounts SET amount = :receiver_new_amount WHERE id = :receiver;
+COMMIT;
+```
+
 ```mermaid
 sequenceDiagram
     participant T1 as Transfer 1<br/>Asha to Ravi, 400

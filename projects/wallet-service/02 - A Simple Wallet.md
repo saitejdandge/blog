@@ -88,6 +88,11 @@ There is an assumption hiding in the code: what makes the two updates a single o
 
 JDBC starts in **autocommit** mode. Each statement is its own transaction and is saved as soon as it runs. That means the two updates are not a pair from the database's point of view. They are two separate promises.
 
+```sql
+UPDATE accounts SET amount = 400 WHERE id = 1;
+UPDATE accounts SET amount = 100 WHERE id = 2;
+```
+
 ```mermaid
 sequenceDiagram
     participant S as wallet-service

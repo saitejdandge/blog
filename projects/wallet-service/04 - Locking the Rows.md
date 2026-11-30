@@ -24,6 +24,14 @@ COMMIT;                                      -- locks released
 
 ## The same race, now with locks
 
+```sql
+BEGIN;
+SELECT id, amount FROM accounts WHERE id IN (:sender, :receiver) ORDER BY id FOR UPDATE;
+UPDATE accounts SET amount = :sender_new_amount WHERE id = :sender;
+UPDATE accounts SET amount = :receiver_new_amount WHERE id = :receiver;
+COMMIT;
+```
+
 ```mermaid
 sequenceDiagram
     participant T1 as Transfer 1<br/>Asha to Ravi, 400
@@ -48,6 +56,14 @@ This time the second transfer reads after the first one commits. It sees 100 and
 ## Deadlock: A to B and B to A
 
 The first time we run this version, another problem appears. Asha sends to Ravi while Ravi sends to Asha:
+
+```sql
+BEGIN;
+SELECT * FROM accounts WHERE id = :sender FOR UPDATE;
+SELECT * FROM accounts WHERE id = :receiver FOR UPDATE;
+-- ...
+COMMIT;
+```
 
 ```mermaid
 sequenceDiagram

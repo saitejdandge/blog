@@ -147,6 +147,19 @@ val key = runCatching { UUID.fromString(keyText) }
 
 ### Two copies at the same moment
 
+```sql
+BEGIN;
+INSERT INTO idempotency_keys (idem_key, request_hash, response_status, response_body)
+VALUES (:idem_key, :request_hash, 0, '')
+ON CONFLICT (idem_key) DO NOTHING;
+-- 0 rows inserted: SELECT the stored answer, COMMIT, return it
+SELECT id, amount FROM accounts WHERE id IN (:sender, :receiver) ORDER BY id FOR UPDATE;
+UPDATE accounts SET amount = amount - :amount WHERE id = :sender;
+UPDATE accounts SET amount = amount + :amount WHERE id = :receiver;
+UPDATE idempotency_keys SET response_status = 202, response_body = :response WHERE idem_key = :idem_key;
+COMMIT;
+```
+
 ```mermaid
 sequenceDiagram
     participant C1 as Copy 1
